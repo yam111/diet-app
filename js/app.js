@@ -920,49 +920,69 @@
   // 停下來約 7 秒沒再講，或點一下麥克風，才算講完。一開始沒講話等 12 秒；最長 2 分鐘。
   let LS = null;
   const SIL = 7000;
+  // iPhone／iPad（含主畫面 App）：切出去回來後，不是使用者點的重開會拿到「麥克風亮著卻收不到字」的壞辨識，之後再點也常常收不到
+  const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const SRS = new Set(); // 開過還沒收掉的辨識：一律全部收掉，不留殭屍佔住麥克風
+  const killAll = () => { for (const r of SRS) { try { r.onresult = r.onerror = r.onend = null; r.abort(); } catch (e) { } } SRS.clear(); rec = null; };
+  let hidAt = 0, visAt = 0; // 最近一次切出去／切回來的時間
   // 把一段辨識結果接起來；有些 Android 會把「我」「我吃」「我吃了」都當成結果，遇到這種用長的蓋掉短的
   function joinRes(list) { let out = ''; for (const t of list) { if (!t) continue; if (out && t.startsWith(out)) out = t; else if (!out.endsWith(t)) out += t; } return out; }
   function listen(o) {
     stopRec();
     const st = LS = { acc: '', cur: '', t0: Date.now(), last: Date.now(), any: false, done: false, quick: 0, n: 0 };
     const text = () => (st.acc && st.cur ? st.acc + '，' + st.cur : st.acc + st.cur).trim();
-    const end = () => { st.done = true; clearInterval(st.timer); if (LS === st) LS = null; if (rec) { try { rec.onend = null; rec.abort(); } catch (e) { } rec = null; } };
+    const end = () => { st.done = true; clearInterval(st.timer); if (LS === st) LS = null; killAll(); };
     st.finish = () => { if (st.done) return; const t = text(); end(); o.onDone(t); };
+    // 暫停：切出去回來（iPhone）或切換時被系統打斷 → 聽到的字留著，等他點一下麥克風接著講（點的才算使用者操作，iPhone 才給收音）
+    st.pause = () => { if (st.done) return; st.acc = text(); st.cur = ''; killAll(); st.wait = true; st.tap = true; st.fatal = null; st.err = null; st.quick = 0; if (o.onPause) o.onPause(st.acc); };
+    const nearSwitch = () => document.hidden || Date.now() - hidAt < 2500 || Date.now() - visAt < 2500;
     const one = () => {
       if (st.done) return;
+      killAll();
       let r; try { r = new SR(); } catch (e) { return st.finish(); }
-      const t1 = Date.now(); st.n++; rec = r; r.lang = 'zh-TW'; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1; st.fatal = null;
-      r.onresult = ev => { const x = joinRes([...ev.results].map(y => y[0].transcript)); if (x !== st.cur) { st.cur = x; st.any = true; } st.last = Date.now(); o.onText(text()); };
-      r.onerror = ev => { if (/not-allowed|audio-capture/.test(ev.error)) st.fatal = ev.error; else if (ev.error !== 'no-speech' && ev.error !== 'aborted') st.err = ev.error; };
+      const t1 = Date.now(); st.n++; rec = r; SRS.add(r); r.lang = 'zh-TW'; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1; st.fatal = null;
+      r.onresult = ev => { if (st.done || rec !== r) return; const x = joinRes([...ev.results].map(y => y[0].transcript)); if (x !== st.cur) { st.cur = x; st.any = true; } st.last = Date.now(); o.onText(text()); };
+      r.onerror = ev => { if (rec !== r) return; if (/not-allowed|audio-capture/.test(ev.error)) st.fatal = ev.error; else if (ev.error !== 'no-speech' && ev.error !== 'aborted') st.err = ev.error; };
       r.onend = () => {
-        if (rec === r) rec = null; if (st.done) return;
+        SRS.delete(r); if (rec !== r) return; rec = null; if (st.done) return;
         const t = text(); st.acc = t; st.cur = '';
         if (document.hidden || st.wait) { st.fatal = null; st.quick = 0; st.wait = true; return; } // 切去別的畫面（看包裝、看官網）：先停著，回來接著聽
-        if (st.fatal) { if (st.n > 1 || t) return st.finish(); end(); return o.onErr(st.fatal); } // 第一次就被擋＝真的沒權限；後面才被擋就把聽到的送出
+        // 切出去／切回來那一下被系統打斷（iPhone 會報 audio-capture、not-allowed）：不算壞掉，停著等他點
+        if ((st.fatal || st.err) && nearSwitch()) return st.pause();
+        if (st.fatal) {
+          // 有些手機是先報錯、過一下才真的切出去：等一下再判斷
+          return setTimeout(() => { if (st.done || st.wait || rec) return; if (nearSwitch()) return st.pause(); if (st.n > 1 || text()) return st.finish(); end(); o.onErr(st.fatal); }, 800);
+        }
         st.quick = Date.now() - t1 < 500 ? st.quick + 1 : 0; // 一直秒停（辨識服務出問題）就別再試
-        if (st.quick >= 4) { if (t) return st.finish(); end(); return o.onErr(st.err || 'network'); }
+        if (st.quick >= 4) { if (nearSwitch()) return st.pause(); if (t) return st.finish(); end(); return o.onErr(st.err || 'network'); }
         setTimeout(one, 30);
       };
-      try { r.start(); } catch (e) { setTimeout(one, 300); }
+      try { r.start(); } catch (e) { SRS.delete(r); if (rec === r) rec = null; setTimeout(one, 300); }
     };
-    // 切出去的時間不算：不會因為去看包裝超過 7 秒就被當成講完（手機把網頁凍住時計時器也停，回來時把那段時間補掉）
+    // 切出去的時間、暫停等他點的時間都不算：不會因為去看包裝超過 7 秒就被當成講完（手機把網頁凍住時計時器也停，回來時把那段時間補掉）
     st.tick = Date.now();
     st.timer = setInterval(() => {
       const now = Date.now(), gap = now - st.tick; st.tick = now;
-      if (document.hidden || gap > 1500) { const d = document.hidden ? gap : gap - 250; st.last += d; st.t0 += d; return; }
+      if (document.hidden || st.wait || gap > 1500) { const d = document.hidden || st.wait ? gap : gap - 250; st.last += d; st.t0 += d; return; }
       if ((st.any ? now - st.last > (o.sil || SIL) : now - st.t0 > 12000) || now - st.t0 > 120000) st.finish();
     }, 250);
-    st.resume = () => { if (st.done || !st.wait) return; st.wait = false; st.last = Date.now(); if (o.onResume) o.onResume(); one(); };
+    // 接著聽：tap＝使用者點的；暫停（st.tap）的只有點了才接，不會自己重開
+    st.resume = tap => { if (st.done || !st.wait) return; if (st.tap && !tap) return; st.wait = false; st.tap = false; st.fatal = null; st.err = null; st.quick = 0; st.last = Date.now(); if (o.onResume) o.onResume(); one(); };
     o.onStart(); one();
   }
   // 回到 App：剛剛在聽的接著聽（聽到的字都留著）
-  // 有些手機回來時舊的辨識已經被系統停掉卻沒通知：一律把舊的收掉、重新開一個
   document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hidAt = Date.now(); return; }
+    const away = Date.now() - hidAt; visAt = Date.now();
     const l = LS; if (!l || l.done) return;
-    // 還在聽的不要動它：iPhone 主畫面 App 開麥克風時會閃一下切出切回，把它關掉重開就再也收不到字（重開不是使用者點的，iPhone 不給）
-    // 只有切出去時真的被系統停掉（onend 時 hidden → wait）才在回來時重開
-    if (!document.hidden && l.wait && !rec) setTimeout(l.resume, 300);
+    // iPhone：真的切出去過 → 舊的辨識一律收掉，暫停等他點一下接著講（自動重開會變成收不到字的殭屍）
+    // 閃一下（不到 1 秒）的不要動：iPhone 主畫面 App 開麥克風時會閃一下切出切回，把它關掉重開就再也收不到字
+    if (IOS) { if (away >= 1000 || (l.wait && !rec)) l.pause(); return; }
+    // 其他手機：只有切出去時真的被系統停掉（onend 時 hidden → wait）才在回來時自動重開
+    if (l.wait && !rec) setTimeout(() => l.resume(false), 300);
   });
+  // 麥克風按鈕：暫停中 → 接著聽；正在聽 → 講完了；沒在聽 → 開始
+  const micTap = start => { if (LS && LS.wait) LS.resume(true); else if (LS) LS.finish(); else start(); };
   const micErr = e => e === 'not-allowed' || e === 'service-not-allowed' ? '麥克風沒有開放權限，請到瀏覽器設定允許' : '語音辨識暫時不能用（' + e + '）';
   function startRec() {
     const o = $('#orb'), h = () => $('#heard');
@@ -971,6 +991,8 @@
       onText: t => { heard = t; if (h()) { h().classList.remove('ph'); h().textContent = t; } },
       onDone: t => { if (o) o.classList.remove('live'); if (!$('#orb')) return; if (t) submitText(t); else if (h()) { h().classList.add('ph'); h().textContent = '沒聽到聲音，再點一下麥克風試試'; } },
       onErr: e => { if (o) o.classList.remove('live'); if (h()) { h().classList.add('ph'); h().textContent = micErr(e) + '，可以用下面打字'; } },
+      onPause: t => { if (o) o.classList.remove('live'); if (h()) { h().classList.toggle('ph', !t); h().textContent = t ? t + '（暫停中，點麥克風接著講）' : '剛剛切出去，先暫停了，點一下麥克風接著講'; } },
+      onResume: () => { if (o) o.classList.add('live'); if (h()) { h().classList.toggle('ph', !heard); h().textContent = heard || '正在聽…接著講就好'; } },
     });
   }
   // 自訂食物表單：講「每份 60 克 熱量 250 蛋白質 8 碳水 30 脂肪 11」自動填進欄位
@@ -1039,6 +1061,8 @@
       onText: t => { if (!$('#nfmic')) return; if (tx) { tx.style.display = ''; tx.value = nfFix(t); tx.dispatchEvent(new Event('input', { bubbles: true })); } else nfFill(t, true); },
       onDone: t => { off(); if (!$('#nfmic')) return; if (t) { if (tx) { tx.style.display = ''; tx.value = nfFix(t); } nfFill(t); } else if (box) box.textContent = '沒聽到聲音，再點一下試試'; },
       onErr: e => { off(); if (box) box.textContent = micErr(e); },
+      onPause: () => { off(); if (lab) lab.textContent = '接著講'; if (box) box.innerHTML = '<b>暫停中</b>剛剛切出去，語音先停了。點上面「接著講」繼續，聽到的字都留著；不講了直接按儲存就好'; },
+      onResume: () => { if (b) b.classList.add('live'); if (lab) lab.textContent = '講完了，點這裡結束'; if (box) box.innerHTML = '<b>正在聽…</b>接著講就好，會接在剛剛的後面'; },
     });
   }
   // 搜尋框用講的：講一個食物名，停一下就自動搜尋（不用等 7 秒）
@@ -1052,10 +1076,12 @@
       onText: t => { if ($('#srmic')) setQ(t); },
       onDone: t => { done(); if (!$('#srmic')) return; if (t) setQ(t); else toast('沒聽到聲音，再點一下麥克風試試'); },
       onErr: e => { done(); toast(micErr(e)); },
+      onPause: () => { done(); toast('剛剛切出去，先暫停了，點麥克風接著講'); },
+      onResume: () => { const b2 = $('#srmic'); if (b2) b2.classList.add('live'); },
     });
   }
-  globalThis.__nutriFromSpeech = nutriFromSpeech; // 測試用
-  function stopRec() { if (LS) { const l = LS; LS = null; l.done = true; clearInterval(l.timer); } if (rec) { try { rec.onend = null; rec.abort(); } catch (e) { } rec = null; } }
+  globalThis.__nutriFromSpeech = nutriFromSpeech; globalThis.__openNewFood = (...a) => openNewFood(...a); // 測試用
+  function stopRec() { if (LS) { const l = LS; LS = null; l.done = true; clearInterval(l.timer); } killAll(); }
   function submitText(text) {
     text = (text || '').trim(); if (!text) return toast('還沒有內容');
     stopRec();
@@ -1284,8 +1310,8 @@
         toast('已清除最近吃過（紀錄本身不會刪）', () => { S.recent = old; save('SG_RECENT', S.recent); renderResults(); }); break; }
       case 'cfnew': openNewFood('', '', null, { from: 'me' }); break;
       case 'cfdel': if (NFED) deleteCustom(NFED.id); break;
-      case 'srmic': if (!SR) break; if (LS) LS.finish(); else startSrRec(); break;
-      case 'nfmic': if (!SR) break; if (LS) LS.finish(); else startNfRec(); break;
+      case 'srmic': if (!SR) break; micTap(startSrRec); break;
+      case 'nfmic': if (!SR) break; micTap(startNfRec); break;
       case 'rnew': openRecipe(null); break;
       case 'redit': openRecipe(el.dataset.rid); break;
       case 'rfrom': { const d = S.batchDate || S.date; const items = (S.lastBatch || []).map(id => findEntry(id, d)).filter(Boolean).map(({ e }) => { const f = foodById(e.fid), x = 100 / e.grams;
@@ -1298,7 +1324,7 @@
       case 'resave': saveRecipe(); break;
       case 'rerm': removeRecipe(); break;
       case 'voice': openVoice(); break;
-      case 'mic': if (!SR) break; if (LS) LS.finish(); else startRec(); break;
+      case 'mic': if (!SR) break; micTap(startRec); break;
       case 'vsend': submitText($('#vtext').value); break;
       case 'rdel': if (LR) LR.added = LR.added.filter(x => x.e.id !== el.dataset.id); removeEntry(el.dataset.id, S.batchDate || S.date); { const al = el.closest('.entry').nextElementSibling; if (al && al.classList.contains('alts')) al.remove(); } el.closest('.entry').remove(); render(); if (!$('#rlist .entry')) closeSheet(); break;
       case 'redo': { const t = ($('#rtext') || {}).value || ''; if (!t.trim()) { toast('還沒有內容'); break; } const d = S.batchDate || S.date; for (const id of S.lastBatch || []) removeEntry(id, d); S.lastBatch = []; submitText(t); break; }
