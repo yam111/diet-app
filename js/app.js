@@ -86,6 +86,21 @@
     NL.setBrandFoods(BEXT); // 語音／打字講了店名（全家、7-11…）也用這份
     if ($('#results')) renderResults();
   }).catch(() => { });
+  // 台灣商品條碼清單（Open Food Facts 公開資料：471 開頭＋台灣販售的，約四千多項；有營養標示的直接用，只有品名的拿來幫忙找）
+  // 列：[條碼, 品名, 品牌, 營養（[每份克, 液體, 熱量, 蛋白, 碳水, 脂肪, 糖, 鈉, 飽和, 反式, 纖維]，沒有＝0）]
+  let OFFTW = null, OFFTW_P = null;
+  const loadOffTw = () => OFFTW_P || (OFFTW_P = fetch('data/offtw.json').then(r => r.json()).then(a => (OFFTW = a)).catch(() => (OFFTW_P = null, OFFTW = [])));
+  // 條碼前面幾碼是廠商代碼（例：4710088＝統一）：找清單裡前綴最像的商品，猜是哪個牌子
+  function bcBrand(code) {
+    const cnt = new Map(); let best = 6;
+    const lcp = c => { let i = 0; while (i < c.length && i < code.length && c[i] === code[i]) i++; return i; };
+    const add = (c, b) => { if (!b) return; const l = lcp(c); if (l < best) return; if (l > best) { best = l; cnt.clear(); } cnt.set(b, (cnt.get(b) || 0) + 1); };
+    for (const r of OFFTW || []) if (r[0] !== code) add(r[0], r[2]);
+    let top = '', n = 0; for (const [b, k] of cnt) if (k > n) { top = b; n = k; }
+    return BRZH[top.toLowerCase().replace(/[^a-z0-9]/g, '')] || top;
+  }
+  // 網路資料常寫英文牌子：換成包裝上的中文，搜尋才找得到
+  const BRZH = { weichuan: '味全', unipresident: '統一', president: '統一', kuangchuan: '光泉', imei: '義美', royalfamily: '皇族', vewong: '味王', taisun: '泰山', chimei: '奇美', hsintungyang: '新東陽', wantwant: '旺旺', kongyen: '工研', oldfisherman: '同榮', greenmax: '馬玉山', bullhead: '牛頭牌', familymart: '全家', quaker: '桂格', lipton: '立頓', morinaga: '森永', kikkoman: '龜甲萬', lays: '樂事', doritos: '多力多滋', cheetos: '奇多', heysong: '黑松', vitalon: '維他露', aga: '愛之味', agv: '愛之味', kingcar: '金車', mrbrown: '伯朗', fwusow: '福壽', lianhwa: '聯華', laurel: '桂冠' };
   // 共用條碼食物庫：大家掃條碼、照包裝對過存好的食物（Google 試算表＋Apps Script），存一份在手機離線也能用
   const SHARE_URL = 'https://script.google.com/macros/s/AKfycbwcirBbJG-oYsu2tSQvRHRduby5zpEmKcuJvyp_kbI7K8zBBCpOamOy-WdIy8cCEHQY0w/exec';
   // 沒條碼的自訂食物也分享，用品名當鍵（id 用品名算一個短碼，不放品名本身，避免 @ 之類的字弄壞 id）
@@ -748,6 +763,7 @@
   let scanStop = null;
   const loadScript = src => new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
   function openScan() {
+    loadOffTw();
     sheet(`<button class="backbtn" data-act="sback">‹ 回搜尋</button><h2>掃包裝條碼</h2><div class="sub">把條碼對準框框，會自動辨識</div>
       <div class="scanbox"><video id="scv" playsinline muted autoplay></video><i></i></div>
       <p class="note" id="scmsg">開啟相機中…</p>
@@ -803,7 +819,7 @@
   async function lookupBarcode(code) {
     code = String(code || '').replace(/\D/g, ''); if (code.length < 8) return toast('條碼至少 8 位數字');
     const mine = S.custom.find(f => f.barcode === code); if (mine) return openQty(mine, { fromSearch: inSrch });
-    const m = $('#scmsg'); if (m) m.textContent = '查詢條碼 ' + code + '…';
+    const m = $('#scmsg'); if (m) m.textContent = '查詢條碼 ' + code + '…'; const offL = loadOffTw();
     // 共用條碼庫：手機裡已經有 Firebase 即時同步的那份，找到就直接開（不用等網路）
     let sh = SHARED.find(f => f.barcode === code);
     if (sh) { EXTMAP.set(sh.id, sh); return openQty(sh, { fromSearch: inSrch }); }
@@ -816,8 +832,16 @@
     const offP = tmo(fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_zh,brands,nutriments,serving_quantity,serving_size,quantity`).then(r => r.json()).catch(() => null), 7000);
     sh = await shP; if ($('#scmsg') && !sh) $('#scmsg').textContent = '共用庫沒有，查網路資料庫…';
     if (sh) { EXTMAP.set(sh.id, sh); return openQty(sh, { fromSearch: inSrch }); }
+    await tmo(offL, 3000); const loc = (OFFTW || []).find(r => r[0] === code); let hint = loc ? loc[1] : '';
+    if (loc && loc[3]) { // 手機裡的台灣條碼清單就有營養標示：不用等網路
+      const [g, liq, k, p, c, f, ...nx] = loc[3];
+      const food = { id: 'c_' + uid(), name: loc[1], alias: [], kcal: k, p, c, f, ...nxOf(nx), units: [{ n: '份', g: g > 0 ? g : 100 }], cat: '條碼', barcode: code, unv: 1, liq: liq ? 1 : 0 };
+      S.custom = S.custom.filter(o => o.barcode !== code); S.custom.unshift(food); save('SG_CUSTOM', S.custom); rebuildFoods();
+      return openNewFood('', '', food, { net: g > 0 ? 'sv' : 'nosv' });
+    }
     try {
       const j = await offP; if (!j) throw 0; const p = j.product || {}, n = p.nutriments || {};
+      if (j.status === 1 && !hint) { const nm = (p.product_name_zh || p.product_name || '').trim(), br = (p.brands || '').split(',')[0].trim(); hint = nm ? (br && !nm.includes(br) ? br + ' ' + nm : nm) : ''; }
       const k = n['energy-kcal_100g'] != null ? +n['energy-kcal_100g'] : n.energy_100g != null ? n.energy_100g / 4.184 : null;
       if (j.status === 1 && k != null && k >= 0) {
         let name = (p.product_name_zh || p.product_name || '').trim() || '條碼 ' + code; const br = (p.brands || '').split(',')[0].trim();
@@ -828,8 +852,36 @@
         // 網路資料是大家上傳的，常是舊包裝、打錯或沒寫每份多重：先讓他照包裝對一次，存下來之後掃這個條碼就用對過的數字
         return openNewFood('', '', food, { net: !(sq > 0 && sq < 2000) ? 'nosv' : 'sv' });
       }
-    } catch (e) { if (!navigator.onLine) toast('沒有網路，先照包裝標示填一次'); }
-    openNewFood('', code);
+    } catch (e) { }
+    openBcMatch(code, hint);
+  }
+  // 條碼查不到：在食物資料庫（內建、衛福部、超商・連鎖、包裝食品）找同一個商品，點一下就把條碼對上，之後掃直接帶出來，也分享給大家
+  let BCM = null;
+  function openBcMatch(code, hint = '') {
+    const br = bcBrand(code); BCM = { code, br, q: hint || (/[一-鿿]/.test(br) ? br : '') };
+    sheet(`<button class="backbtn" data-act="scan">‹ 重新掃描</button><h2>找到這個商品</h2>
+      <div class="sub">條碼 ${esc(code)} 還沒有營養資料${br && !hint ? `，看起來是「${esc(br)}」的商品` : hint ? `，網路上查到品名「${esc(hint)}」` : ''}。打包裝上的品名，在下面點同一個商品就對上了——不用自己填數字；之後掃這個條碼直接帶出來，其他人也掃得到。</div>
+      <div class="searchbox"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/></svg><input id="bcq" type="search" placeholder="打品名，例：林鳳營鮮乳" value="${esc(BCM.q)}" autocomplete="off" enterkeyhint="search"></div>
+      <div id="bcres" class="bcres"></div>
+      <button class="btn ghost" data-act="bcself" style="margin-top:12px">找不到，照包裝營養標示自己填（可拍照自動填）</button>`, null, '', () => openScan());
+    bcRes(); if (!BCM.q) setTimeout(() => { const i = $('#bcq'); if (i) i.focus(); }, 380);
+  }
+  function bcRes() {
+    const box = $('#bcres'); if (!box || !BCM) return; const q = BCM.q.trim();
+    if (!q) { box.innerHTML = '<p class="note" style="text-align:center;margin:16px 0">打品名或牌子（例：統一布丁、光泉豆漿）</p>'; return; }
+    const o = NL.searchStrict(() => { const a = NL.search(q, 30).filter(f => !f.recipe), seen = new Set(a.map(f => f.name)), b = [...NL.searchBrand(q, BEXT, 60), ...NL.searchList(q, BEXT, 60)].filter(f => !seen.has(f.name) && seen.add(f.name)); const c = NL.searchList(q, EXT, 30).filter(f => !seen.has(f.name)); return { a, b, c }; });
+    const list = [...o.b, ...o.a, ...o.c].slice(0, 80);
+    box.innerHTML = list.length ? (o.loose ? `<p class="note" style="margin:6px 0">沒有完全符合「${esc(q)}」的，下面是名稱有對到一部分的</p>` : '') + list.map(f => { const u = f.units[0], k = r0(f.kcal * u.g / 100), bn = (f.brand || []).filter(x => x !== f.cat && !f.name.includes(x)).slice(0, 2);
+      return `<button class="food" data-act="bcbind" data-fid="${esc(f.id)}"><span class="n"><b>${hl(f.name, q)}</b><small>${bn.length ? esc(bn.join('、')) + ' · ' : ''}1 ${esc(u.n)}${gpart(f)}${f.st ? ' · ' + esc(f.st) : ''}</small></span><span class="k">${k}<small>kcal</small></span><span class="plus">✓</span></button>`; }).join('')
+      : `<div class="nores">找不到「${esc(q)}」，換個說法（例：只打牌子或品名的一部分），或按下面自己填</div>`;
+  }
+  function bcBind(fid) {
+    const f = foodById(fid); if (!f || !BCM) return; const code = BCM.code;
+    const bn = /^b_ft/.test(f.id) && (f.brand || []).find(x => !f.name.includes(x)), name = (bn ? bn + ' ' : '') + f.name; // 廠商登錄的包裝食品品名沒寫牌子（同榮「水煮鮪魚」）才補；超商、連鎖店是賣的地方不是牌子
+    if (!confirm(`條碼 ${code} 對到「${name}」？\n之後掃這個條碼直接帶出這個食物，也會分享到共用食物庫讓其他人掃得到。`)) return;
+    const food = { id: 'c_' + uid(), name, alias: [], kcal: f.kcal, p: f.p, c: f.c, f: f.f, ...pickNx(f), units: f.units.map(u => ({ ...u })), cat: '條碼', liq: f.liq != null ? f.liq : NL.isLiquid(f) ? 1 : 0, ...(f.nog ? { nog: 1 } : {}), ...(f.brand && f.brand.length ? { brand: f.brand.slice() } : {}), barcode: code };
+    S.custom = S.custom.filter(o => o.barcode !== code); S.custom.unshift(food); save('SG_CUSTOM', S.custom); rebuildFoods(); shareFood(food);
+    BCM = null; toast('已對上，下次掃這個條碼直接帶出來'); openQty(food, { fromSearch: inSrch });
   }
 
   // ---------- 我的食譜 ----------
@@ -1313,6 +1365,8 @@
       case 'qdel': { const d = S.date, f = findEntry(Q.editId, d); removeEntry(Q.editId, d); closeSheet(); render(); if (f) toast(`已刪除 ${f.e.name}`, () => { day(d)[f.meal].splice(f.i, 0, f.e); saveLog(); render(); }); break; }
       case 'newfood': openNewFood(S.q.trim()); break;
       case 'scan': openScan(); break;
+      case 'bcbind': bcBind(el.dataset.fid); break;
+      case 'bcself': if (BCM) { const c = BCM.code, q = ($('#bcq') || {}).value || ''; BCM = null; openNewFood(q.trim(), c); } break;
       case 'bcgo': lookupBarcode($('#bc-in').value); break;
       case 'nfsave': saveNewFood(); break;
       case 'nfb': nfSetB(+el.dataset.v); break;
@@ -1405,6 +1459,7 @@
     const t = ev.target;
     if (t.id === 're-q') { RE.q = t.value; reResults(); }
     else if (t.id === 're-y') { RE.yields = parseFloat(t.value) || 1; $('#re-sum').innerHTML = reSum(); }
+    else if (t.id === 'bcq') { if (BCM) { BCM.q = t.value; bcRes(); } }
     else if (t.id === 'q') { S.q = t.value; const b = $('[data-act=clearq]'); if (b) b.hidden = !S.q; renderResults(); }
     else if (t.id === 'qamt') { Q.amount = t.value; updQty(); }
     else if (t.dataset.r) {

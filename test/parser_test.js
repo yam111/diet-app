@@ -191,4 +191,13 @@ eq('m9', P('義美豆漿一瓶'), '無糖豆漿:400:l');
 eq('m1', P('吃了麻婆豆腐麵', 12), '麻婆豆腐:200:l 白麵條:200:l');
 eq('m2', P('麵', 12), '白麵條:200:l');
 eq('m3', P('麵兩碗', 12), '白麵條:400:l');
+// 嚴格搜尋（打字搜尋畫面用）：打完整的詞只列整個對到的，都沒有才退回寬鬆
+const ST = q => NL.searchStrict(() => ({ r: NL.search(q, 50) }));
+eq('st鮪魚罐頭', ST('鮪魚罐頭').r.map(f => f.name).some(n => /飯糰|吐司|潛艇堡/.test(n)), false);
+eq('st鮪魚罐頭有', ST('鮪魚罐頭').r[0].name, '鮪魚罐頭');
+eq('st滷蛋', ST('滷蛋').r.map(f => f.name).includes('滷肉飯'), false);
+eq('st滷', ['滷味', '滷蛋', '滷肉飯'].every(n => ST('滷').r.map(f => f.name).includes(n)), true);
+eq('st蝦炒飯', (r => r.includes('蝦仁蛋炒飯') && !r.includes('牛肉炒飯'))(ST('蝦炒飯').r.map(f => f.name)), true);
+eq('st退回寬鬆', (o => o.loose && o.r.length > 0)(ST('美朝健康')), true);
+eq('st不影響一般搜尋', NL.search('蝦炒飯').map(f => f.name).includes('牛肉炒飯'), true);
 console.log(fail ? fail + ' FAILED' : 'ALL PASS', '| foods:', FOODS.length);
