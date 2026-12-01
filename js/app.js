@@ -314,23 +314,37 @@
   function weightCard() {
     const start = addDays(today(), -29);
     const ks = Object.keys(S.weight).filter(k => k >= start).sort();
-    const W = 320, H = 110, t0 = new Date(start + 'T12:00:00');
-    let svg = '';
+    const W = 330, H = 150, L = 34, R = 12, TOP = 10, BOT = 22, t0 = new Date(start + 'T12:00:00');
+    const md = k => (+k.slice(5, 7)) + '/' + (+k.slice(8));
+    let svg = '', sum = '';
     if (ks.length) {
-      const ys = ks.map(k => S.weight[k]); const lo = Math.min(...ys) - 0.6, hi = Math.max(...ys) + 0.6;
-      const X = k => 30 + (new Date(k + 'T12:00:00') - t0) / 864e5 / 29 * (W - 38), Y = v => 8 + (hi - v) / (hi - lo) * (H - 16);
-      let ema = null; const tr = ks.map(k => { ema = ema == null ? S.weight[k] : ema + 0.25 * (S.weight[k] - ema); return X(k).toFixed(1) + ',' + Y(ema).toFixed(1); });
-      svg = `<svg class="wchart" viewBox="0 0 ${W} ${H}"><text x="0" y="14">${r1(hi - 0.6)}</text><text x="0" y="${H - 4}">${r1(lo + 0.6)}</text>
-        ${ks.length > 1 ? `<polyline points="${tr.join(' ')}"/>` : ''}${ks.map(k => `<circle cx="${X(k).toFixed(1)}" cy="${Y(S.weight[k]).toFixed(1)}" r="3"/>`).join('')}</svg>
-        <p class="note" style="margin:2px 0 0">點是每天量的，線是去掉水分起伏後的趨勢（最近 30 天）</p>`;
+      const ys = ks.map(k => S.weight[k]); let lo = Math.min(...ys), hi = Math.max(...ys);
+      const step = [0.2, 0.5, 1, 2, 5, 10].find(st => (hi - lo) / st <= 3) || 10; // 刻度：兩到四條線
+      lo = Math.floor((lo - 0.05) / step) * step; hi = Math.ceil((hi + 0.05) / step) * step; if (hi - lo < step * 2) hi = lo + step * 2;
+      const X = k => L + (new Date(k + 'T12:00:00') - t0) / 864e5 / 29 * (W - L - R), Y = v => TOP + (hi - v) / (hi - lo) * (H - TOP - BOT);
+      let grid = ''; for (let v = lo; v <= hi + 1e-6; v += step) { const y = Y(v).toFixed(1); grid += `<line class="g" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/><text x="${L - 6}" y="${(+y + 3.5).toFixed(1)}" text-anchor="end">${+v.toFixed(1)}</text>`; }
+      let xl = ''; for (let i = 0; i <= 4; i++) { const k = addDays(start, i === 4 ? 29 : Math.round(i * 29 / 4)); xl += `<text x="${X(k).toFixed(1)}" y="${H - 5}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}">${i === 4 ? '今天' : md(k)}</text>`; }
+      let ema = null; const em = ks.map(k => (ema = ema == null ? S.weight[k] : ema + 0.25 * (S.weight[k] - ema)));
+      const tr = ks.map((k, i) => X(k).toFixed(1) + ',' + Y(em[i]).toFixed(1));
+      const lk = ks[ks.length - 1], lx = X(lk), ly = Y(S.weight[lk]);
+      svg = `<svg class="wchart" viewBox="0 0 ${W} ${H}">${grid}${xl}
+        ${ks.map(k => `<circle class="d" cx="${X(k).toFixed(1)}" cy="${Y(S.weight[k]).toFixed(1)}" r="2.4"/>`).join('')}
+        ${ks.length > 1 ? `<polyline points="${tr.join(' ')}"/>` : ''}<circle class="last" cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="4.5"/></svg>
+        <div class="wleg"><span><i class="d"></i>每天量的</span>${ks.length > 1 ? '<span><i class="ln"></i>趨勢（扣掉每天水分起伏）</span>' : ''}</div>`;
+      const span = (new Date(lk + 'T12:00:00') - new Date(ks[0] + 'T12:00:00')) / 864e5;
+      if (ks.length >= 3 && span >= 6) { const ch = em[em.length - 1] - em[0], wk = ch / span * 7, sg = v => (r1(v) > 0 ? '+' : r1(v) < 0 ? '−' : '±') + Math.abs(r1(v));
+        sum = `<div class="wsum"><div><small>${md(ks[0])} 到現在</small><b class="num">${sg(ch)}<u> kg</u></b></div><div><small>平均每週</small><b class="num">${sg(wk)}<u> kg</u></b></div></div>`; }
     }
     const last = ks.length ? S.weight[ks[ks.length - 1]] : null;
-    const recent = Object.keys(S.weight).sort().reverse().slice(0, 4);
+    const all = Object.keys(S.weight).sort(), recent = all.slice().reverse().slice(0, 5);
     if (!WD || WD > today()) WD = today(); const tw = S.weight[WD];
+    const wkd = k => '週' + '日一二三四五六'[new Date(k + 'T12:00:00').getDay()];
     return `<div class="card"><h3>體重<em>${last != null ? last + ' kg' : ''}</em></h3>
-      ${svg || '<p class="note" style="margin:0 0 4px">每天早上起床、上完廁所、吃東西前量最準。量體重＋記飲食滿兩週，就會用你實際的體重變化校正每日目標。</p>'}
-      <div class="typebox wbox" style="margin-top:10px"><label class="wdate"><span id="wdl">${shortDate(WD)}</span><input id="wd" type="date" max="${today()}" value="${WD}" aria-label="體重的日期"></label><input id="wt" type="number" inputmode="decimal" step="0.1" placeholder="${WD === today() ? '今天' : shortDate(WD)}的體重（公斤）" value="${tw != null ? tw : ''}" enterkeyhint="done"><button data-act="wsave">${tw != null ? '更新' : '記錄'}</button></div>
-      ${recent.length ? `<div class="wlist">${recent.map(k => `<span><a data-act="wpick" data-k="${esc(k)}">${shortDate(k)} <b>${S.weight[k]}</b></a><button data-act="wdel" data-k="${esc(k)}" aria-label="刪除">×</button></span>`).join('')}</div>` : ''}</div>`;
+      ${svg ? sum + svg : '<p class="note" style="margin:0 0 4px">每天早上起床、上完廁所、吃東西前量最準。量體重＋記飲食滿兩週，就會用你實際的體重變化校正每日目標。</p>'}
+      <div class="wform"><small>記錄體重<span>點日期可以補記以前的</span></small>
+      <div class="typebox wbox"><label class="wdate"><span id="wdl">${WD === today() ? '今天' : md(WD)}</span><svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg><input id="wd" type="date" max="${today()}" value="${WD}" aria-label="體重的日期"></label><input id="wt" type="number" inputmode="decimal" step="0.1" placeholder="公斤" value="${tw != null ? tw : ''}" enterkeyhint="done"><button data-act="wsave">${tw != null ? '更新' : '記錄'}</button></div></div>
+      ${recent.length ? `<div class="wlist"><small>最近紀錄<span>點一筆可以修改</span></small>${recent.map(k => { const i = all.indexOf(k), pv = i > 0 ? S.weight[all[i - 1]] : null, df = pv == null ? null : r1(S.weight[k] - pv);
+        return `<div class="wrow"><a data-act="wpick" data-k="${esc(k)}"><span class="wd">${md(k)} ${wkd(k)}${k === today() ? '<em>今天</em>' : k === addDays(today(), -1) ? '<em>昨天</em>' : ''}</span><b class="num">${S.weight[k]}<u> kg</u></b><i class="num ${df > 0 ? 'up' : df < 0 ? 'dn' : ''}">${df == null ? '' : df === 0 ? '±0' : (df > 0 ? '+' : '−') + Math.abs(df)}</i></a><button data-act="wdel" data-k="${esc(k)}" aria-label="刪除${md(k)}的體重">×</button></div>`; }).join('')}</div>` : ''}</div>`;
   }
   function adaptCard(T) {
     if (S.profile.adapt === false) return `<div class="card"><h3>實際消耗校正<em>已關閉</em></h3><p class="note" style="margin:0">目前只用公式算 TDEE。要打開請到「我的」。</p></div>`;
@@ -520,15 +534,17 @@
     if (q) {
       // 吃過的排最前面：記過越多次越前面，一樣多就最近吃的前面；下面各區就不再重複列
       const ate = eatCounts(), ateF = [...ate.keys()].map(foodById).filter(Boolean);
-      const mineR = NL.searchList(q, ateF, 30, 55).sort((a, b) => { const x = ate.get(a.id), y = ate.get(b.id); return y.n - x.n || (y.d > x.d ? 1 : y.d < x.d ? -1 : 0); });
-      const mid = new Set(mineR.map(f => f.id)), mnm = new Set(mineR.map(f => f.name)), notMine = f => !mid.has(f.id) && !mnm.has(f.name);
-      const ov = new Set(S.custom.map(o => o.id)), res = NL.search(q, 50).filter(notMine), ext = NL.searchList(q, EXT, 60).filter(f => !ov.has(f.id) && notMine(f)), seen = new Set(res.map(f => f.name)), brR = NL.searchBrand(q, BEXT, 60), br = brR.filter(f => !seen.has(f.name) && !ov.has(f.id) && notMine(f));
+      // 打的字要整個對到才列（打「鮪魚罐頭」只給鮪魚罐頭，不給鮪魚飯糰）；每一區都沒有，才退回列只對到一部分的「相關」結果
+      const SX = NL.searchStrict(() => { const mineR = NL.searchList(q, ateF, 30, 55); const mid = new Set(mineR.map(f => f.id)), mnm = new Set(mineR.map(f => f.name)), notMine = f => !mid.has(f.id) && !mnm.has(f.name);
+        const ov = new Set(S.custom.map(o => o.id)), res = NL.search(q, 50).filter(notMine), ext = NL.searchList(q, EXT, 60).filter(f => !ov.has(f.id) && notMine(f)), seen = new Set(res.map(f => f.name)), brR = NL.searchBrand(q, BEXT, 60), br = brR.filter(f => !seen.has(f.name) && !ov.has(f.id) && notMine(f)); br.byBrand = brR.byBrand;
+        return { mineR, res, ext, br }; });
+      const { res, ext, br } = SX, brR = br, mineR = SX.mineR.sort((a, b) => { const x = ate.get(a.id), y = ate.get(b.id); return y.n - x.n || (y.d > x.d ? 1 : y.d < x.d ? -1 : 0); });
       // 打的整串字只有店家品項的名稱裡有（可樂果、沙士），店家區塊排到內建前面，不被「可樂」這種只對到一半的擋住
       const ql = q.toLowerCase(), hasQ = f => f.name.toLowerCase().includes(ql), brFirst = br.length && (brR.byBrand || br.some(hasQ) && !res.some(hasQ));
       const brHtml = br.length ? `<div class="sec">超商・連鎖店 · ${br.length === 60 || br.length === 400 ? br.length + '+' : br.length} 筆<em>每筆標明官網標示或估算</em></div>` + br.map(f => foodRow(f, q)).join('') : '';
       const resHtml = res.length ? `<div class="sec">${res.length} 筆結果 · 記到${mealName(S.meal)}</div>` + res.map(f => f.recipe ? recipeRow(S.recipes.find(x => x.id === f.id)) : foodRow(f, q)).join('') : ext.length || br.length || mineR.length ? '' : `<div class="nores">找不到「${esc(q)}」</div>`;
       const mineHtml = mineR.length ? `<div class="sec">常吃的<em>吃過越多次越前面，按 ＋ 照上次份量直接記</em></div>` + mineR.map(f => f.recipe ? recipeRow(S.recipes.find(x => x.id === f.id)) : recentRow(f, true)).join('') : '';
-      html = `<button class="btn ghost nfbtn" data-act="newfood">＋ 新增自訂食物${res.length || ext.length || br.length || mineR.length ? '' : '「' + esc(q) + '」'}</button>` + mineHtml + (brFirst ? brHtml + resHtml : resHtml + brHtml);
+      html = `<button class="btn ghost nfbtn" data-act="newfood">＋ 新增自訂食物${res.length || ext.length || br.length || mineR.length ? '' : '「' + esc(q) + '」'}</button>` + (SX.loose && (res.length || ext.length || br.length || mineR.length) ? `<div class="nores loose">沒有完全符合「${esc(q)}」的，下面是名稱有對到一部分的</div>` : '') + mineHtml + (brFirst ? brHtml + resHtml : resHtml + brHtml);
       if (ext.length) html += `<div class="sec">衛福部食品營養成分資料庫 · ${ext.length >= 60 ? '60+' : ext.length} 筆<em>每 100 克／毫升</em></div>` + ext.map(f => foodRow(f, q)).join('');
     } else {
       html = `<button class="btn ghost nfbtn" data-act="newfood">＋ 新增自訂食物</button><div class="chips">${CATS.map(c => `<button class="chip ${S.cat === c ? 'on' : ''}" data-act="cat" data-cat="${c}">${c}</button>`).join('')}</div>`;
@@ -1130,8 +1146,8 @@
     const ak = avg('kcal'), ap = avg('p'), ac = avg('c'), af = avg('f');
     view.innerHTML = `<div class="rise"><h1 class="page">趨勢</h1><p class="sub">體重與最近 7 天的攝取狀況</p>
       ${weightCard()}${adaptCard(T)}
-      <div class="card"><h3>每日熱量<em>目標 ${T.kcal}</em></h3><div class="chart"><div class="tl" style="bottom:${T.kcal / max * 132 + 24}px"><span>目標</span></div>
-        ${days.map(d => `<div class="col ${d.t.kcal > T.kcal * 1.05 ? 'over' : ''} ${d.t.n ? '' : 'zero'} ${d.k === today() ? 'today' : ''}" data-act="goday" data-k="${d.k}"><em>${d.t.n ? r0(d.t.kcal) : ''}</em><i style="height:${d.t.kcal / max * 132}px"></i><small>${d.k === today() ? '今天' : '週' + '日一二三四五六'[new Date(d.k + 'T12:00:00').getDay()]}</small></div>`).join('')}</div></div>
+      <div class="card"><h3>每日熱量<em>虛線＝目標 ${T.kcal}</em></h3><div class="chart"><div class="tl" style="bottom:${T.kcal / max * 132 + 24}px"><span>目標</span></div>
+        ${days.map(d => `<div class="col ${d.t.kcal > T.kcal * 1.05 ? 'over' : ''} ${d.t.n ? '' : 'zero'} ${d.k === today() ? 'today' : ''}" data-act="goday" data-k="${d.k}"><em>${d.t.n ? r0(d.t.kcal) : ''}</em><i style="height:${d.t.kcal / max * 132}px"></i><small>${d.k === today() ? '今天' : '週' + '日一二三四五六'[new Date(d.k + 'T12:00:00').getDay()]}<span>${(+d.k.slice(5, 7)) + '/' + (+d.k.slice(8))}</span></small></div>`).join('')}</div></div>
       <div class="stat2"><div class="g"><small>平均熱量</small><span class="num">${r0(ak)}</span></div><div><small>有記錄</small><span class="num">${logged.length}<span style="font-size:13px;color:var(--dim)"> / 7 天</span></span></div><div><small>與目標差</small><span class="num">${logged.length ? (ak - T.kcal > 0 ? '+' : '') + r0(ak - T.kcal) : '—'}</span></div></div>
       <div class="card ratio"><h3>平均營養素比例<em>${esc(T.plan.n)}</em></h3>
         <div class="row"><span>實際</span>${logged.length ? stack(ap * 4, ac * 4, af * 9) : '<div class="stack"></div>'}</div>

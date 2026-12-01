@@ -184,6 +184,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 .food .k small{display:block;font-family:var(--sans);font-size:10.5px;color:var(--dim)}
 .food .plus{width:28px;height:28px;border-radius:50%;border:1px solid var(--line2);color:var(--gold);display:grid;place-items:center;font-size:16px;flex:none}
 .nores{text-align:center;color:var(--muted);padding:34px 0 18px;font-size:14px}
+.nores.loose{padding:12px 0 2px;font-size:12.5px;color:var(--dim)}
 
 /* 底部面板 */
 .scrim{position:absolute;inset:0;z-index:40;background:rgba(4,6,5,.62);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);animation:fade .25s both;display:flex;align-items:flex-end}
@@ -263,13 +264,6 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 @media (max-width:360px){.ring{width:150px;height:150px}.ring .mid .num{font-size:38px}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
-.wchart{width:100%;height:auto;display:block;overflow:visible}
-.wchart polyline{fill:none;stroke:var(--gold);stroke-width:1.6;opacity:.75}
-.wchart circle{fill:var(--gold2)}
-.wchart text{fill:var(--dim);font-size:10px;font-family:var(--num)}
-.wlist{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:12px;font-size:12px;color:var(--muted)}
-.wlist b{font-family:var(--num);font-weight:400;color:var(--text);font-size:14px;margin-left:2px}
-.wlist button{color:var(--dim);font-size:14px;padding:0 4px}
 .field input::placeholder{font-family:var(--sans);font-size:14px;color:var(--dim)}
 
 /* 我的食譜 */
@@ -387,7 +381,6 @@ input[type=search]::-webkit-search-cancel-button,input[type=search]::-webkit-sea
 .nftx{display:block;width:100%;box-sizing:border-box;margin:-4px 0 12px;padding:10px 12px;border-radius:12px;border:1px solid var(--gold-d);background:rgba(216,182,118,.06);color:var(--text,#eee);font-family:var(--sans);font-size:16px;line-height:1.5;resize:none}
 .wbox .wdate{position:relative;flex:none;display:flex;align-items:center;padding:0 12px;border-radius:15px;background:var(--s1);border:1px solid var(--line2);color:var(--gold2);font-size:14px;min-width:64px;justify-content:center}
 .wbox .wdate input{position:absolute;inset:0;opacity:0;width:100%;height:100%;padding:0;border:0}
-.wlist a{color:inherit;cursor:pointer}
 /* 糖・鈉・脂肪酸・纖維 */
 .qnx{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 14px;margin:-6px 0 16px;font-size:11px;color:var(--dim)}
 .qnx span{display:flex;align-items:baseline;gap:3px}
@@ -419,3 +412,36 @@ textarea.grow{resize:none;overflow:hidden;line-height:1.4;font-family:var(--sans
 .fixbox textarea{flex:1;background:var(--s1);border:1px solid var(--line2);border-radius:13px;padding:10px 12px;font-size:16px;min-width:0}
 .nfocr{cursor:pointer}.ocrhit{color:var(--gold2)!important}
 .field.nfsub label{padding-left:14px;font-size:13px;color:var(--dim)}
+
+/* 體重卡（v71 重做：座標軸、圖例、最近紀錄列表） */
+.wchart{width:100%;height:auto;display:block;overflow:visible;margin-top:4px}
+.wchart line.g{stroke:var(--line2);stroke-width:1;stroke-dasharray:2 4}
+.wchart polyline{fill:none;stroke:var(--gold);stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round}
+.wchart circle.d{fill:var(--gold2);opacity:.38}
+.wchart circle.last{fill:var(--gold2);stroke:#14181a;stroke-width:2}
+.wchart text{fill:var(--dim);font-size:10px;font-family:var(--num)}
+.wleg{display:flex;gap:14px;justify-content:center;font-size:11.5px;color:var(--dim);margin-top:4px}
+.wleg span{display:flex;align-items:center;gap:5px}
+.wleg i.d{width:6px;height:6px;border-radius:50%;background:var(--gold2);opacity:.45}
+.wleg i.ln{width:16px;height:2.4px;border-radius:2px;background:var(--gold)}
+.wsum{display:flex;gap:10px;margin:2px 0 6px}
+.wsum div{flex:1;background:var(--s1);border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+.wsum small{display:block;font-size:11px;color:var(--dim)}
+.wsum b{font-weight:400;font-size:20px;color:var(--text)}
+.wsum u,.wrow u{text-decoration:none;font-size:11px;color:var(--dim)}
+.wform{margin-top:14px}
+.wform>small,.wlist>small{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+.wform>small span,.wlist>small span{color:var(--dim);font-size:11px;margin-left:8px}
+.wbox .wdate svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;margin-left:2px}
+.wlist{margin-top:14px}
+.wrow{display:flex;align-items:center;border-top:1px solid var(--line)}
+.wrow a{flex:1;display:flex;align-items:center;gap:8px;padding:9px 2px;cursor:pointer;color:var(--text)}
+.wrow .wd{flex:1;font-size:13.5px;color:var(--muted)}
+.wrow .wd em{font-style:normal;font-size:11px;color:var(--gold2);margin-left:6px}
+.wrow b{font-weight:400;font-size:16px}
+.wrow i{font-style:normal;font-size:11.5px;width:38px;text-align:right;color:var(--dim)}
+.wrow i.dn{color:#8fc79a}
+.wrow i.up{color:var(--warn)}
+.wrow button{color:var(--dim);font-size:16px;padding:6px 4px 6px 12px}
+.chart .col small{display:flex;flex-direction:column;align-items:center;line-height:1.25}
+.chart .col small span{font-size:9.5px;color:var(--dim);font-family:var(--num)}

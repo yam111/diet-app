@@ -171,12 +171,23 @@
   // 搜的字只出現在店名裡（搜「漢堡」對到「漢堡王薯條」）不算對到品名，當成品牌對到排後面
   let bwQ = null, bwList = [];
   const inBrandOnly = (n, q) => { if (bwQ !== q) { bwQ = q; bwList = brands.map(x => x[0]).filter(w => w !== q && w.includes(q)); } for (const w of bwList) if (n.includes(w) && !n.split(w).join('').includes(q)) return true; return false; };
+  // 嚴格模式（打字搜尋用）：打的字要整個對到才列（「鮪魚罐頭」不列鮪魚飯糰、「滷蛋」不列滷肉飯），全部都沒有才退回只對到一部分的
+  let STRICT = false;
+  const CAN = /(罐頭|罐裝|罐)$/;
+  const isCan = f => /罐/.test(f.name) || (f.units || []).some(u => /罐/.test(u.n));
   function scoreOne(q, qs, f) {
+    if (STRICT && q.length > 2 && CAN.test(q)) { // 「鮪魚罐頭」＝名稱有「鮪魚」而且是罐裝的（同榮水煮鮪魚也算）
+      const stem = q.replace(CAN, ''), n = f.name.toLowerCase();
+      if (n.includes(q)) return n === q ? 120 : n.indexOf(q) === 0 ? 100 : 85;
+      if (stem.length >= 1 && isCan(f) && [f.name, ...f.alias].some(x => x.toLowerCase().includes(stem))) return 80;
+      if ([f.name, ...f.alias].some(x => x.toLowerCase().includes(q))) return 75;
+      return 0;
+    }
     let best = 0;
     const names = [f.name, ...f.alias];
     for (let i = 0; i < names.length; i++) {
       const n = names[i].toLowerCase();
-      if (inBrandOnly(n, q)) { if (30 > best) best = 30; continue; }
+      if (inBrandOnly(n, q)) { if (!STRICT && 30 > best) best = 30; continue; }
       const base = i === 0 ? 0 : -8; // 別名稍微排後面
       let s = 0;
       const idx = n.indexOf(q);
@@ -186,13 +197,14 @@
       else if (idx > 0) s = 85 - Math.min(idx, 10);
       else {
         // 每個字照順序都出現（蝦炒飯 → 蝦仁蛋炒飯）
-        let pos = 0, ok = true;
-        for (const ch of qs) { const j = n.indexOf(ch, pos); if (j < 0) { ok = false; break; } pos = j + 1; }
-        if (ok) s = 55;
-        else if (qs.length > 1 && qs.every(ch => n.includes(ch))) s = 35; // 字都有但順序不同
+        let pos = 0, ok = true, gap = 0;
+        for (const ch of qs) { const j = n.indexOf(ch, pos); if (j < 0) { ok = false; break; } if (pos) gap += j - pos; pos = j + 1; }
+        if (ok && (!STRICT || gap <= (qs.length <= 2 ? 1 : 2))) s = 55; // 嚴格：中間只能夾一兩個字（蝦炒飯→蝦仁蛋炒飯可以，滷蛋→滷肉飯加蛋不行）
+        else if (!STRICT && qs.length > 1 && qs.every(ch => n.includes(ch))) s = 35; // 字都有但順序不同
       }
       if (s && s + base > best) best = s + base;
     }
+    if (STRICT) return best;
     if (!best && f.cat && f.cat.includes(q)) best = 20;
     if (!best && f.brand && f.brand.some(b => b.toLowerCase().includes(q))) best = 30;
     return best;
@@ -214,7 +226,7 @@
     for (const f of foods) {
       let best = scoreOne(q, qs, f);
       if (!best && useRest) { const r = scoreOne(rest, rs, f); if (r) best = Math.max(31, Math.min(70, r - 25)); } // 拿掉做法才對到的，排在完整對到的後面
-      if (!best) best = partial(q, qs, f);
+      if (!best && !STRICT) best = partial(q, qs, f);
       if (best && best >= min) out.push({ f, s: best });
     }
     out.sort((a, b) => b.s - a.s || a.f.name.length - b.f.name.length);
@@ -601,5 +613,11 @@
     }
     return searchIn(q, list, limit);
   }
-  globalThis.NL = { fixSound, isLiquid, gu, setFoods, setBrandFoods, setExtFoods, search, searchList, searchBrand, parse, cnNum, toGrams, mealByHour, sugarVariant };
+  // fn 裡的搜尋先用嚴格模式跑；全部區塊加起來一筆都沒有，才用寬鬆的再跑一次（回傳 loose=true，畫面上註明是「相關的」）
+  function searchStrict(fn) {
+    let o; STRICT = true; try { o = fn(); } finally { STRICT = false; }
+    if (Object.values(o).some(v => Array.isArray(v) && v.length)) return o;
+    o = fn(); o.loose = true; return o;
+  }
+  globalThis.NL = { searchStrict, fixSound, isLiquid, gu, setFoods, setBrandFoods, setExtFoods, search, searchList, searchBrand, parse, cnNum, toGrams, mealByHour, sugarVariant };
 })();
